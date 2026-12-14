@@ -524,11 +524,11 @@ export class DefaultGSReverb implements GSReverbProcessor {
     /**
      * The signal through the input, the pre delay and the diffuser, a block at a time.
      */
-    private readonly block: Float64Array;
+    private readonly block;
     /**
      * The right output's taps, summed (the left's go into `block`).
      */
-    private readonly blockRight: Float64Array;
+    private readonly blockRight;
     /**
      * Every line, in `LINES` order, for the taps to read.
      * @private

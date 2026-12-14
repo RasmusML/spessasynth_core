@@ -55,7 +55,7 @@ export class DefaultGSChorus implements GSChorusProcessor {
     /**
      * The filtered input of a block, so the input stage runs a block per call.
      */
-    private readonly block: Float64Array;
+    private readonly block;
     private readonly lfo;
     private readonly delayLine;
     private gain = 1;

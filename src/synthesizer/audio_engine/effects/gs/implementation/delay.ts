@@ -84,7 +84,7 @@ export class DefaultGSDelay implements GSDelayProcessor {
     /**
      * The filtered input of a block, so the input stage runs a block per call.
      */
-    private readonly block: Float64Array;
+    private readonly block;
     private readonly delayLine;
     private gain = 1;
     private reverbGain = 0;

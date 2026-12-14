@@ -36,7 +36,7 @@ export class EffectGate {
      */
     public startIndex = 0;
 
-    private readonly holdSamples: number;
+    private readonly holdSamples;
     /**
      * Empty for a gate that never stops its effect.
      */
@@ -59,6 +59,11 @@ export class EffectGate {
     private target2: Float32Array;
     private target3: Float32Array;
     private targetStart = 0;
+    /**
+     * The tail's peak so far this block. A field, not a return value: V8 boxes a returned double
+     * when it does not inline the call, an allocation per call.
+     */
+    private peak = 0;
 
     /**
      * @param sampleRate The sample rate, in Hertz.
@@ -95,23 +100,22 @@ export class EffectGate {
     }
 
     /**
-     * Adds a tail to an output and clears it.
-     * @returns The larger of peak and the tail's peak.
+     * Adds a tail to an output, clears it and takes its peak.
      */
-    private static add(
+    private addTail(
         tail: Float32Array,
         output: Float32Array,
         start: number,
-        sampleCount: number,
-        peak: number
+        sampleCount: number
     ) {
+        let peak = this.peak;
         for (let i = 0; i < sampleCount; i++) {
             const sample = tail[i];
             tail[i] = 0;
             output[start + i] += sample;
             peak = Math.max(peak, Math.abs(sample));
         }
-        return peak;
+        this.peak = peak;
     }
 
     /**
@@ -177,40 +181,17 @@ export class EffectGate {
         if (!this.inTail) return;
         const scratch = this.scratch;
         const start = this.targetStart;
-        let peak = EffectGate.add(
-            scratch[0],
-            this.target0,
-            start,
-            sampleCount,
-            0
-        );
-        peak = EffectGate.add(
-            scratch[1],
-            this.target1,
-            start,
-            sampleCount,
-            peak
-        );
+        this.peak = 0;
+        this.addTail(scratch[0], this.target0, start, sampleCount);
+        this.addTail(scratch[1], this.target1, start, sampleCount);
         // Other effects' inputs start at 0
         if (scratch.length > 2) {
-            peak = EffectGate.add(
-                scratch[2],
-                this.target2,
-                0,
-                sampleCount,
-                peak
-            );
+            this.addTail(scratch[2], this.target2, 0, sampleCount);
         }
         if (scratch.length > 3) {
-            peak = EffectGate.add(
-                scratch[3],
-                this.target3,
-                0,
-                sampleCount,
-                peak
-            );
+            this.addTail(scratch[3], this.target3, 0, sampleCount);
         }
-        if (peak >= SILENT_LEVEL) {
+        if (this.peak >= SILENT_LEVEL) {
             this.quietSamples = 0;
             return;
         }

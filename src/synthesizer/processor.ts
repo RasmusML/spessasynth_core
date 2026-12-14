@@ -514,10 +514,10 @@ export class SpessaSynthProcessor {
     /**
      * Skip the GS system effects and the equalizer while they have nothing to do.
      */
-    private readonly gsReverbGate: EffectGate;
-    private readonly gsChorusGate: EffectGate;
-    private readonly gsDelayGate: EffectGate;
-    private readonly gsEqualizerGate: EffectGate;
+    private readonly gsReverbGate;
+    private readonly gsChorusGate;
+    private readonly gsDelayGate;
+    private readonly gsEqualizerGate;
     /**
      * The synthesizer's GS chorus processor.
      *
