@@ -8812,6 +8812,10 @@ export declare class DefaultGSChorus implements GSChorusProcessor {
    */
   private readonly step;
   private readonly input;
+  /**
+   * The filtered input of a block, so the input stage runs a block per call.
+   */
+  private readonly block;
   private readonly lfo;
   private readonly delayLine;
   private gain;
@@ -8829,7 +8833,7 @@ export declare class DefaultGSChorus implements GSChorusProcessor {
    * Constructs a new default GS chorus processor.
    * @param sampleRate The sample rate, in Hertz.
    * @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-   * Processing more samples than this is not supported and produces undefined output.
+   * Longer blocks are processed a part at a time.
    */
   constructor(sampleRate: number, maxBufferSize: number);
   private _level;
@@ -8886,6 +8890,10 @@ export declare class DefaultGSDelay implements GSDelayProcessor {
   static readonly longestSilence: number;
   private readonly sampleRate;
   private readonly input;
+  /**
+   * The filtered input of a block, so the input stage runs a block per call.
+   */
+  private readonly block;
   private readonly delayLine;
   private gain;
   private reverbGain;
@@ -8906,7 +8914,7 @@ export declare class DefaultGSDelay implements GSDelayProcessor {
    * Constructs a new default GS delay processor.
    * @param sampleRate The sample rate, in Hertz.
    * @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-   * Processing more samples than this is not supported and produces undefined output.
+   * Longer blocks are processed a part at a time.
    */
   constructor(sampleRate: number, maxBufferSize: number);
   private _level;

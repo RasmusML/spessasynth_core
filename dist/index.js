@@ -30368,6 +30368,11 @@ const HARDWARE_RATE = 32e3;
 const DC_BLOCKER_HZ = 19.88;
 // src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/send_input.ts
 /**
+* The longest block the system effects process at once: a longer one goes a part at a time.
+* @internal
+*/
+const MAX_BLOCK = 1024;
+/**
 * The input of the system effects (reverb, chorus, delay): a DC blocker, then the PRE-LPF.
 *
 * The PRE-LPF is the hardware's one-pole `y = (1 - B) x + B y[n-1]` at 32 kHz with B = value / 8.
@@ -30388,11 +30393,8 @@ var SendInput = class {
 		if (value <= 0) this.lowPass.setOff();
 		else this.lowPass.setDampPole(Math.min(value, 7) / 8, HARDWARE_RATE);
 	}
-	process(x) {
-		return this.lowPass.process(this.dcBlocker.process(x));
-	}
 	/**
-	* The same as `process` on each sample, in one call.
+	* Filters a block of the send.
 	* @param input The send.
 	* @param output Where the filtered send goes.
 	* @param sampleCount The amount of samples.
@@ -30685,11 +30687,6 @@ const DELAY_FEEDBACK_GAIN = -31 / 63;
 function toHostSamples(samples, step) {
 	return Math.max(1, Math.round(samples * step));
 }
-/**
-* The longest block the reverb processes at once: a longer one goes a part at a time.
-* The lines the taps read are this much longer than their delays.
-*/
-const MAX_BLOCK = 1024;
 /**
 * The length of a line the taps can read: its longest delay plus a block, since the taps read back over
 * the block just written.
@@ -31152,6 +31149,10 @@ var DefaultGSChorus = class {
 	*/
 	step;
 	input;
+	/**
+	* The filtered input of a block, so the input stage runs a block per call.
+	*/
+	block;
 	lfo;
 	delayLine;
 	gain = 1;
@@ -31169,11 +31170,12 @@ var DefaultGSChorus = class {
 	* Constructs a new default GS chorus processor.
 	* @param sampleRate The sample rate, in Hertz.
 	* @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-	* Processing more samples than this is not supported and produces undefined output.
+	* Longer blocks are processed a part at a time.
 	*/
 	constructor(sampleRate, maxBufferSize) {
 		this.step = sampleRate / HARDWARE_RATE;
 		this.input = new SendInput(sampleRate);
+		this.block = new Float64Array(Math.min(maxBufferSize, MAX_BLOCK));
 		this.lfo = new LFO(sampleRate);
 		this.delayLine = new DelayLine(Math.ceil(1402 * this.step) + 1);
 		this.reset();
@@ -31243,10 +31245,19 @@ var DefaultGSChorus = class {
 		this.lfo.setRate(value * RATE_HZ);
 	}
 	process(input, outputLeft, outputRight, outputReverb, outputDelay, startIndex, sampleCount) {
+		const { block } = this;
+		if (sampleCount > block.length) {
+			for (let done = 0; done < sampleCount; done += block.length) {
+				const count = Math.min(block.length, sampleCount - done);
+				this.process(input.subarray(done, done + count), outputLeft, outputRight, outputReverb.subarray(done, done + count), outputDelay.subarray(done, done + count), startIndex + done, count);
+			}
+			return;
+		}
+		this.input.processBlock(input, block, sampleCount);
 		const { delayLine, lfo, gain, reverbGain, delayGain, feedbackGain, delaySamples, depthSamples } = this;
 		let feedbackSample = this.feedbackSample;
 		for (let i = 0; i < sampleCount; i++) {
-			delayLine.write(this.input.process(input[i]) + feedbackSample * feedbackGain);
+			delayLine.write(block[i] + feedbackSample * feedbackGain);
 			const triangle = Math.abs(lfo.process());
 			const left = delayLine.readLinear(delaySamples + depthSamples * triangle);
 			const right = delayLine.readLinear(delaySamples + depthSamples * (1 - triangle));
@@ -31400,6 +31411,10 @@ var DefaultGSDelay = class {
 	static longestSilence = MAX_DELAY_MS / 1e3;
 	sampleRate;
 	input;
+	/**
+	* The filtered input of a block, so the input stage runs a block per call.
+	*/
+	block;
 	delayLine;
 	gain = 1;
 	reverbGain = 0;
@@ -31420,11 +31435,12 @@ var DefaultGSDelay = class {
 	* Constructs a new default GS delay processor.
 	* @param sampleRate The sample rate, in Hertz.
 	* @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-	* Processing more samples than this is not supported and produces undefined output.
+	* Longer blocks are processed a part at a time.
 	*/
 	constructor(sampleRate, maxBufferSize) {
 		this.sampleRate = sampleRate;
 		this.input = new SendInput(sampleRate);
+		this.block = new Float64Array(Math.min(maxBufferSize, MAX_BLOCK));
 		this.delayLine = new DelayLine(Math.ceil(MAX_DELAY_MS * sampleRate / 1e3));
 		this.reset();
 	}
@@ -31520,10 +31536,19 @@ var DefaultGSDelay = class {
 	* @param sampleCount The amount of samples to mix.
 	*/
 	process(input, outputLeft, outputRight, outputReverb, startIndex, sampleCount) {
+		const { block } = this;
+		if (sampleCount > block.length) {
+			for (let done = 0; done < sampleCount; done += block.length) {
+				const count = Math.min(block.length, sampleCount - done);
+				this.process(input.subarray(done, done + count), outputLeft, outputRight, outputReverb.subarray(done, done + count), startIndex + done, count);
+			}
+			return;
+		}
+		this.input.processBlock(input, block, sampleCount);
 		const { delayLine, gain, reverbGain, delayCenter, delayLeft, delayRight, feedbackGain, gainCenter, gainLeft, gainRight } = this;
 		let feedbackSample = this.feedbackSample;
 		for (let i = 0; i < sampleCount; i++) {
-			delayLine.write(this.input.process(input[i]) + feedbackSample * feedbackGain);
+			delayLine.write(block[i] + feedbackSample * feedbackGain);
 			feedbackSample = delayLine.read(delayCenter);
 			const center = feedbackSample * gainCenter;
 			const left = delayLine.read(delayLeft) * gainLeft;
