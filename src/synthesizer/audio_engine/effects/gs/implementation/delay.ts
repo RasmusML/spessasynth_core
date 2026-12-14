@@ -3,7 +3,12 @@ import type {
     GSDelayProcessor
 } from "../interface/gs_delay_processor";
 import { DelayLine } from "../../dsp/delay_line";
-import { GAIN_SCALE, LEVEL_UNITY, SendInput } from "./dsp/blocks/send_input";
+import {
+    GAIN_SCALE,
+    LEVEL_UNITY,
+    MAX_BLOCK,
+    SendInput
+} from "./dsp/blocks/send_input";
 
 // SC-8850 manual p.236
 // How nice of Roland to provide the conversion values to ms!
@@ -76,6 +81,10 @@ export class DefaultGSDelay implements GSDelayProcessor {
 
     private readonly sampleRate;
     private readonly input;
+    /**
+     * The filtered input of a block, so the input stage runs a block per call.
+     */
+    private readonly block: Float64Array;
     private readonly delayLine;
     private gain = 1;
     private reverbGain = 0;
@@ -98,17 +107,16 @@ export class DefaultGSDelay implements GSDelayProcessor {
      * Constructs a new default GS delay processor.
      * @param sampleRate The sample rate, in Hertz.
      * @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-     * Processing more samples than this is not supported and produces undefined output.
+     * Longer blocks are processed a part at a time.
      */
     public constructor(sampleRate: number, maxBufferSize: number) {
         this.sampleRate = sampleRate;
         this.input = new SendInput(sampleRate);
+        this.block = new Float64Array(Math.min(maxBufferSize, MAX_BLOCK));
         this.delayLine = new DelayLine(
             Math.ceil((MAX_DELAY_MS * sampleRate) / 1000)
         );
         this.reset();
-        // For consistency across effects
-        void maxBufferSize;
     }
 
     private _level = LEVEL_UNITY;
@@ -245,6 +253,22 @@ export class DefaultGSDelay implements GSDelayProcessor {
         startIndex: number,
         sampleCount: number
     ) {
+        const { block } = this;
+        if (sampleCount > block.length) {
+            for (let done = 0; done < sampleCount; done += block.length) {
+                const count = Math.min(block.length, sampleCount - done);
+                this.process(
+                    input.subarray(done, done + count),
+                    outputLeft,
+                    outputRight,
+                    outputReverb.subarray(done, done + count),
+                    startIndex + done,
+                    count
+                );
+            }
+            return;
+        }
+        this.input.processBlock(input, block, sampleCount);
         const {
             delayLine,
             gain,
@@ -260,9 +284,7 @@ export class DefaultGSDelay implements GSDelayProcessor {
         let feedbackSample = this.feedbackSample;
 
         for (let i = 0; i < sampleCount; i++) {
-            delayLine.write(
-                this.input.process(input[i]) + feedbackSample * feedbackGain
-            );
+            delayLine.write(block[i] + feedbackSample * feedbackGain);
             feedbackSample = delayLine.read(delayCenter);
             const center = feedbackSample * gainCenter;
             const left = delayLine.read(delayLeft) * gainLeft;
