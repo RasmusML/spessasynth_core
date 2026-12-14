@@ -5,7 +5,7 @@ import type {
 import { DattorroReverb } from "./dsp/dattorro";
 import { DelayLine, WRITTEN_MASK } from "../../dsp/delay_line";
 import { FirstOrderFilter, FLUSH } from "../../dsp/first_order_filter";
-import { LEVEL_UNITY, SendInput } from "./dsp/blocks/send_input";
+import { LEVEL_UNITY, MAX_BLOCK, SendInput } from "./dsp/blocks/send_input";
 import { HARDWARE_RATE } from "./dsp/hardware";
 import { GS_SENDS_GAIN } from "../../../synth_constants";
 
@@ -316,12 +316,6 @@ const DELAY_FEEDBACK_GAIN = -31 / 63;
 function toHostSamples(samples: number, step: number) {
     return Math.max(1, Math.round(samples * step));
 }
-
-/**
- * The longest block the reverb processes at once: a longer one goes a part at a time.
- * The lines the taps read are this much longer than their delays.
- */
-const MAX_BLOCK = 1024;
 
 /**
  * The length of a line the taps can read: its longest delay plus a block, since the taps read back over

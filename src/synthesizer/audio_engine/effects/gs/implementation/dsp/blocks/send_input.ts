@@ -14,6 +14,12 @@ export const LEVEL_UNITY = 64;
 export const GAIN_SCALE = 128;
 
 /**
+ * The longest block the system effects process at once: a longer one goes a part at a time.
+ * @internal
+ */
+export const MAX_BLOCK = 1024;
+
+/**
  * The input of the system effects (reverb, chorus, delay): a DC blocker, then the PRE-LPF.
  *
  * The PRE-LPF is the hardware's one-pole `y = (1 - B) x + B y[n-1]` at 32 kHz with B = value / 8.
@@ -37,12 +43,8 @@ export class SendInput {
         else this.lowPass.setDampPole(Math.min(value, 7) / 8, HARDWARE_RATE);
     }
 
-    public process(x: number) {
-        return this.lowPass.process(this.dcBlocker.process(x));
-    }
-
     /**
-     * The same as `process` on each sample, in one call.
+     * Filters a block of the send.
      * @param input The send.
      * @param output Where the filtered send goes.
      * @param sampleCount The amount of samples.

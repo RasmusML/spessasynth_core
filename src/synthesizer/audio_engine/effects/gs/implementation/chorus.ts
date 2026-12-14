@@ -4,7 +4,12 @@ import type {
 } from "../interface/gs_chorus_processor";
 import { DelayLine } from "../../dsp/delay_line";
 import { LFO } from "../../dsp/lfo";
-import { GAIN_SCALE, LEVEL_UNITY, SendInput } from "./dsp/blocks/send_input";
+import {
+    GAIN_SCALE,
+    LEVEL_UNITY,
+    MAX_BLOCK,
+    SendInput
+} from "./dsp/blocks/send_input";
 import { HARDWARE_RATE } from "./dsp/hardware";
 
 /**
@@ -47,6 +52,10 @@ export class DefaultGSChorus implements GSChorusProcessor {
      */
     private readonly step;
     private readonly input;
+    /**
+     * The filtered input of a block, so the input stage runs a block per call.
+     */
+    private readonly block: Float64Array;
     private readonly lfo;
     private readonly delayLine;
     private gain = 1;
@@ -66,19 +75,18 @@ export class DefaultGSChorus implements GSChorusProcessor {
      * Constructs a new default GS chorus processor.
      * @param sampleRate The sample rate, in Hertz.
      * @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-     * Processing more samples than this is not supported and produces undefined output.
+     * Longer blocks are processed a part at a time.
      */
     public constructor(sampleRate: number, maxBufferSize: number) {
         this.step = sampleRate / HARDWARE_RATE;
         this.input = new SendInput(sampleRate);
+        this.block = new Float64Array(Math.min(maxBufferSize, MAX_BLOCK));
         this.lfo = new LFO(sampleRate);
         // The longest read, plus the older point of the linear read
         this.delayLine = new DelayLine(
             Math.ceil((127 * DELAY_STEP + 128 * DEPTH_STEP) * this.step) + 1
         );
         this.reset();
-        // For consistency across effects
-        void maxBufferSize;
     }
 
     private _level = LEVEL_UNITY;
@@ -180,6 +188,23 @@ export class DefaultGSChorus implements GSChorusProcessor {
         startIndex: number,
         sampleCount: number
     ) {
+        const { block } = this;
+        if (sampleCount > block.length) {
+            for (let done = 0; done < sampleCount; done += block.length) {
+                const count = Math.min(block.length, sampleCount - done);
+                this.process(
+                    input.subarray(done, done + count),
+                    outputLeft,
+                    outputRight,
+                    outputReverb.subarray(done, done + count),
+                    outputDelay.subarray(done, done + count),
+                    startIndex + done,
+                    count
+                );
+            }
+            return;
+        }
+        this.input.processBlock(input, block, sampleCount);
         const {
             delayLine,
             lfo,
@@ -193,9 +218,7 @@ export class DefaultGSChorus implements GSChorusProcessor {
         let feedbackSample = this.feedbackSample;
         for (let i = 0; i < sampleCount; i++) {
             // The feedback does not pass through the input stage
-            delayLine.write(
-                this.input.process(input[i]) + feedbackSample * feedbackGain
-            );
+            delayLine.write(block[i] + feedbackSample * feedbackGain);
 
             // Triangle LFO, the second read is half a cycle away
             const triangle = Math.abs(lfo.process());
