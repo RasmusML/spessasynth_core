@@ -76,6 +76,7 @@ export class DefaultGSDelay implements GSDelayProcessor {
     /**
      * The longest its output can stay silent with an echo still inside it, in seconds
      * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     * @internal
      */
     public static readonly longestSilence = MAX_DELAY_MS / 1000;
 

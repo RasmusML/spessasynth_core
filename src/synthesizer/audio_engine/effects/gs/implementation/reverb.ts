@@ -506,6 +506,7 @@ export class DefaultGSReverb implements GSReverbProcessor {
      * The longest its output can stay silent with an echo still inside it, in seconds
      * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
      * The pre delay and the delay characters' line: the tanks' paths are shorter.
+     * @internal
      */
     public static readonly longestSilence =
         MAX_PRE_DELAY / 1000 + (DELAY_BASE + DELAY_STEP * 127) / HARDWARE_RATE;

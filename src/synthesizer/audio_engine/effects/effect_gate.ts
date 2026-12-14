@@ -24,6 +24,7 @@ const SILENT_LEVEL = 2 ** -20;
  *     gate.end(sampleCount);
  * }
  * ```
+ * @internal
  */
 export class EffectGate {
     // Where the effect writes this block: the outputs, or the scratch while it renders its tail

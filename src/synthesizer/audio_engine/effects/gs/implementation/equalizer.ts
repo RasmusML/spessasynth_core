@@ -16,6 +16,7 @@ export class DefaultGSEqualizer implements GSEqualizerProcessor {
     /**
      * The longest its output can stay silent with sound still inside it (no delays, so 0), in seconds
      * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     * @internal
      */
     public static readonly longestSilence = 0;
 
