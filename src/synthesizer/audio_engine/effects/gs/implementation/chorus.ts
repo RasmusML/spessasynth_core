@@ -35,6 +35,13 @@ const DEPTH_STEP = 5;
  */
 export class DefaultGSChorus implements GSChorusProcessor {
     /**
+     * The longest its output can stay silent with an echo still inside it, in seconds
+     * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     */
+    public static readonly longestSilence =
+        (127 * DELAY_STEP + 128 * DEPTH_STEP) / HARDWARE_RATE;
+
+    /**
      * One 32 kHz sample in host samples.
      * @private
      */

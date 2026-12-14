@@ -59,17 +59,22 @@ export abstract class WavetableOscillator {
      * before the first loop it's the sample data before loopStart, after it's the end of the loop.
      */
     public hasLooped = false;
+    /**
+     * The tuning ratio to apply, set before each `process` call.
+     * A field and not an argument: V8 allocates a heap number for a double passed to a call it does not inline,
+     * which is every block of every voice.
+     */
+    public tuningRatio = 1;
 
     /**
      * Fills the output buffer with raw sample data using a given interpolation.
+     * Applies `tuningRatio`.
      * @param sampleCount The amount of samples to write into the buffer.
-     * @param tuningRatio the tuning ratio to apply.
      * @param outputBuffer The output buffer to write to.
      * @returns false if the sample has ended (the rest of the buffer is filled with zeros), true otherwise.
      */
     public abstract process(
         sampleCount: number,
-        tuningRatio: number,
         outputBuffer: Float64Array
     ): boolean;
 }

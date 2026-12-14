@@ -5,12 +5,8 @@ export class HermiteOscillator extends WavetableOscillator {
      * The interpolation happens between floor (x0) and floor + 1 (x1),
      * so the 4 points used are floor - 1, floor, floor + 1 and floor + 2.
      */
-    public process(
-        sampleCount: number,
-        tuningRatio: number,
-        outputBuffer: Float64Array
-    ): boolean {
-        const step = tuningRatio * this.playbackStep;
+    public process(sampleCount: number, outputBuffer: Float64Array): boolean {
+        const step = this.tuningRatio * this.playbackStep;
         const sampleData = this.sampleData!;
         const { loopStart, loopEnd, loopLength, end, turn } = this;
         let cursor = this.cursor;

@@ -41,6 +41,22 @@ export class SendInput {
         return this.lowPass.process(this.dcBlocker.process(x));
     }
 
+    /**
+     * The same as `process` on each sample, in one call.
+     * @param input The send.
+     * @param output Where the filtered send goes.
+     * @param sampleCount The amount of samples.
+     */
+    public processBlock(
+        input: Float32Array,
+        output: Float64Array,
+        sampleCount: number
+    ) {
+        for (let i = 0; i < sampleCount; i++) output[i] = input[i];
+        this.dcBlocker.processBlock(output, sampleCount);
+        this.lowPass.processBlock(output, sampleCount);
+    }
+
     public clear() {
         this.dcBlocker.clear();
         this.lowPass.clear();

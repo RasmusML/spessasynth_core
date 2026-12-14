@@ -68,6 +68,12 @@ const RATIO_STEP = 1 / 24;
  * @group Synthesizer.GS Effects
  */
 export class DefaultGSDelay implements GSDelayProcessor {
+    /**
+     * The longest its output can stay silent with an echo still inside it, in seconds
+     * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     */
+    public static readonly longestSilence = MAX_DELAY_MS / 1000;
+
     private readonly sampleRate;
     private readonly input;
     private readonly delayLine;

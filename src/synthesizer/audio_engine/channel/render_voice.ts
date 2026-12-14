@@ -378,30 +378,27 @@ export function renderVoice(
     }
 
     // Gain target
-    const gainTarget =
+    voice.volEnv.gainTarget =
         cbAttenuationToGain(modulated[GeneratorTypes.initialAttenuation]) *
         cbAttenuationToGain(volumeExcursionCentibels);
 
     // Looping mode 2: start on release. process only volEnv
     if (voice.loopingMode === 2 && !voice.isInRelease) {
-        voice.isActive = voice.volEnv.process(sampleCount, gainTarget);
+        voice.isActive = voice.volEnv.process(sampleCount);
         return;
     }
 
     // SYNTHESIS
     const buffer = core.voiceBuffer;
     // Wave table oscillator
-    voice.isActive = voice.wavetable.process(
-        sampleCount,
-        voice.tuningRatio,
-        buffer
-    );
+    voice.wavetable.tuningRatio = voice.tuningRatio;
+    voice.isActive = voice.wavetable.process(sampleCount, buffer);
 
     // Vol env (output gain calculation)
     // Get the previous value
     let gain = voice.volEnv.outputGain;
     // Compute the new value
-    const envActive = voice.volEnv.process(sampleCount, gainTarget);
+    const envActive = voice.volEnv.process(sampleCount);
     if (voice.volEnv.startsAtPeak) {
         // No delay and no attack: start the first block at the peak instead of ramping up from silence
         gain = voice.volEnv.outputGain;

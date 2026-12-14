@@ -3,8 +3,8 @@ import type {
     GSReverbProcessor
 } from "../interface/gs_reverb_processor";
 import { DattorroReverb } from "./dsp/dattorro";
-import { DelayLine } from "../../dsp/delay_line";
-import { FirstOrderFilter } from "../../dsp/first_order_filter";
+import { DelayLine, WRITTEN_MASK } from "../../dsp/delay_line";
+import { FirstOrderFilter, FLUSH } from "../../dsp/first_order_filter";
 import { LEVEL_UNITY, SendInput } from "./dsp/blocks/send_input";
 import { HARDWARE_RATE } from "./dsp/hardware";
 import { GS_SENDS_GAIN } from "../../../synth_constants";
@@ -318,6 +318,23 @@ function toHostSamples(samples: number, step: number) {
 }
 
 /**
+ * The longest block the reverb processes at once: a longer one goes a part at a time.
+ * The lines the taps read are this much longer than their delays.
+ */
+const MAX_BLOCK = 1024;
+
+/**
+ * The length of a line the taps can read: its longest delay plus a block, since the taps read back over
+ * the block just written.
+ * @param samples The longest delay in 32 kHz samples.
+ * @param step One 32 kHz sample in host samples.
+ * @param maxBufferSize The longest block.
+ */
+function lineLength(samples: number, step: number, maxBufferSize: number) {
+    return Math.ceil(samples * step) + maxBufferSize;
+}
+
+/**
  * A Schroeder allpass: w = x - g w[n-N], y = w[n-N] + g w. Its line holds w, which some taps read.
  */
 class Allpass {
@@ -325,12 +342,14 @@ class Allpass {
     public gain = ALLPASS_GAIN;
     /**
      * N - 1, since the read comes before the write.
-     * @private
      */
-    private delay = 0;
+    public delay = 0;
 
-    public constructor(maxDelay: number) {
-        this.line = new DelayLine(maxDelay);
+    /**
+     * @param lineLength The length its line needs, in host samples.
+     */
+    public constructor(lineLength: number) {
+        this.line = new DelayLine(lineLength);
     }
 
     /**
@@ -340,11 +359,22 @@ class Allpass {
         this.delay = samples - 1;
     }
 
-    public process(x: number) {
-        const delayed = this.line.read(this.delay);
-        const w = x - this.gain * delayed;
-        this.line.write(w);
-        return delayed + this.gain * w;
+    /**
+     * Runs a block through the allpass, in place.
+     */
+    public processBlock(buffer: Float64Array, sampleCount: number) {
+        const { line, gain, delay } = this;
+        const { mask } = line;
+        const samples = line.buffer;
+        let written = line.written;
+        for (let i = 0; i < sampleCount; i++) {
+            const delayed = samples[(written - delay) & mask];
+            const w = buffer[i] - gain * delayed;
+            written = (written + 1) & WRITTEN_MASK;
+            samples[written & mask] = w;
+            buffer[i] = delayed + gain * w;
+        }
+        line.written = written;
     }
 }
 
@@ -357,37 +387,99 @@ class ReverbTank {
     public readonly allpass2;
     public readonly delay2;
     public readonly damping;
-    private delay1Length = 1;
-    private delay2Length = 1;
+    /**
+     * The gain of the way back, before the damping.
+     */
+    public feedback = 0;
+    // N - 1 for the two delays, since they read before they write
+    private delay1Read = 0;
+    private delay2Read = 0;
 
-    public constructor(sampleRate: number, step: number) {
-        this.allpass1 = new Allpass(Math.ceil(MAX_TANK.allpass1 * step));
-        this.delay1 = new DelayLine(Math.ceil(MAX_TANK.delay1 * step));
-        this.allpass2 = new Allpass(Math.ceil(MAX_TANK.allpass2 * step));
-        this.delay2 = new DelayLine(Math.ceil(MAX_TANK.delay2 * step));
+    /**
+     * @param sampleRate The sample rate, in Hertz.
+     * @param step One 32 kHz sample in host samples.
+     * @param maxBufferSize The longest block, which the taps read back over.
+     */
+    public constructor(
+        sampleRate: number,
+        step: number,
+        maxBufferSize: number
+    ) {
+        const length = (samples: number) =>
+            lineLength(samples, step, maxBufferSize);
+        this.allpass1 = new Allpass(length(MAX_TANK.allpass1));
+        this.delay1 = new DelayLine(length(MAX_TANK.delay1));
+        this.allpass2 = new Allpass(length(MAX_TANK.allpass2));
+        this.delay2 = new DelayLine(length(MAX_TANK.delay2));
         this.damping = new FirstOrderFilter(sampleRate);
     }
 
     public setup(tank: TankSetup, step: number) {
         this.allpass1.setLength(toHostSamples(tank.allpass1, step));
-        this.delay1Length = toHostSamples(tank.delay1, step);
+        this.delay1Read = toHostSamples(tank.delay1, step) - 1;
         this.allpass2.setLength(toHostSamples(tank.allpass2, step));
-        this.delay2Length = toHostSamples(tank.delay2, step);
+        this.delay2Read = toHostSamples(tank.delay2, step) - 1;
         this.damping.setDampPole(tank.damping, HARDWARE_RATE);
     }
 
     /**
-     * @param x The diffused input.
-     * @param feedback The gain of the way back, before the damping.
+     * Runs a block of the diffused input through the tank.
+     * The tank feeds back on itself, so it goes sample by sample, with its parts written out in the loop.
+     * @param input The diffused input.
+     * @param sampleCount The amount of samples.
      */
-    public process(x: number, feedback: number) {
-        // The delays read before they write, so a delay of N reads N - 1
-        const end = this.delay2.read(this.delay2Length - 1);
-        const middle = this.delay1.read(this.delay1Length - 1);
-        this.delay1.write(
-            this.allpass1.process(x + feedback * this.damping.process(end))
-        );
-        this.delay2.write(this.allpass2.process(middle));
+    public processBlock(input: Float64Array, sampleCount: number) {
+        const { allpass1, delay1, allpass2, delay2, damping, feedback } = this;
+        const { line: line1, gain: gain1, delay: allpass1Delay } = allpass1;
+        const { line: line2, gain: gain2, delay: allpass2Delay } = allpass2;
+        const samples1 = line1.buffer;
+        const mask1 = line1.mask;
+        const samples2 = line2.buffer;
+        const mask2 = line2.mask;
+        const d1 = delay1.buffer;
+        const d1Mask = delay1.mask;
+        const d2 = delay2.buffer;
+        const d2Mask = delay2.mask;
+        const { delay1Read: d1Read, delay2Read: d2Read } = this;
+        const { b0, b1, a1 } = damping;
+        let { x1, y1 } = damping;
+        let written1 = line1.written;
+        let written2 = line2.written;
+        let d1Written = delay1.written;
+        let d2Written = delay2.written;
+        for (let i = 0; i < sampleCount; i++) {
+            const end = d2[(d2Written - d2Read) & d2Mask];
+            const middle = d1[(d1Written - d1Read) & d1Mask];
+
+            // The damping low pass
+            let damped = b0 * end + b1 * x1 + a1 * y1;
+            if (Math.abs(damped) < FLUSH) damped = 0;
+            x1 = end;
+            y1 = damped;
+
+            // The first allpass, into the first delay
+            const x = input[i] + feedback * damped;
+            let delayed = samples1[(written1 - allpass1Delay) & mask1];
+            let w = x - gain1 * delayed;
+            written1 = (written1 + 1) & WRITTEN_MASK;
+            samples1[written1 & mask1] = w;
+            d1Written = (d1Written + 1) & WRITTEN_MASK;
+            d1[d1Written & d1Mask] = delayed + gain1 * w;
+
+            // The second allpass, into the second delay
+            delayed = samples2[(written2 - allpass2Delay) & mask2];
+            w = middle - gain2 * delayed;
+            written2 = (written2 + 1) & WRITTEN_MASK;
+            samples2[written2 & mask2] = w;
+            d2Written = (d2Written + 1) & WRITTEN_MASK;
+            d2[d2Written & d2Mask] = delayed + gain2 * w;
+        }
+        damping.x1 = x1;
+        damping.y1 = y1;
+        line1.written = written1;
+        line2.written = written2;
+        delay1.written = d1Written;
+        delay2.written = d2Written;
     }
 
     public clear() {
@@ -416,6 +508,14 @@ class ReverbTank {
  * @group Synthesizer.GS Effects
  */
 export class DefaultGSReverb implements GSReverbProcessor {
+    /**
+     * The longest its output can stay silent with an echo still inside it, in seconds
+     * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     * The pre delay and the delay characters' line: the tanks' paths are shorter.
+     */
+    public static readonly longestSilence =
+        MAX_PRE_DELAY / 1000 + (DELAY_BASE + DELAY_STEP * 127) / HARDWARE_RATE;
+
     private readonly sampleRate;
     /**
      * One 32 kHz sample in host samples.
@@ -427,6 +527,14 @@ export class DefaultGSReverb implements GSReverbProcessor {
     private readonly diffuser: Allpass[];
     private readonly left;
     private readonly right;
+    /**
+     * The signal through the input, the pre delay and the diffuser, a block at a time.
+     */
+    private readonly block: Float64Array;
+    /**
+     * The right output's taps, summed (the left's go into `block`).
+     */
+    private readonly blockRight: Float64Array;
     /**
      * Every line, in `LINES` order, for the taps to read.
      * @private
@@ -443,11 +551,6 @@ export class DefaultGSReverb implements GSReverbProcessor {
     private readonly dattorro;
 
     private inputGain = 0;
-    /**
-     * The gain per pass through a tank, before the damping.
-     * @private
-     */
-    private timeGain = 0;
     private outputGain = 1;
     private preDelaySamples = 0;
     private delayCharacter = false;
@@ -461,7 +564,7 @@ export class DefaultGSReverb implements GSReverbProcessor {
      * Constructs a new default GS reverb processor.
      * @param sampleRate The sample rate, in Hertz.
      * @param maxBufferSize The maximum buffer size the synthesizer can render at once.
-     * Processing more samples than this is not supported and produces undefined output.
+     * Longer blocks are processed a part at a time.
      */
     public constructor(sampleRate: number, maxBufferSize: number) {
         this.sampleRate = sampleRate;
@@ -471,11 +574,14 @@ export class DefaultGSReverb implements GSReverbProcessor {
         this.preDelayLine = new DelayLine(
             Math.ceil((MAX_PRE_DELAY * sampleRate) / 1000)
         );
+        const blockSize = Math.min(maxBufferSize, MAX_BLOCK);
         this.diffuser = MAX_DIFFUSER.map(
-            (length) => new Allpass(Math.ceil(length * step))
+            (length) => new Allpass(lineLength(length, step, blockSize))
         );
-        this.left = new ReverbTank(sampleRate, step);
-        this.right = new ReverbTank(sampleRate, step);
+        this.left = new ReverbTank(sampleRate, step, blockSize);
+        this.right = new ReverbTank(sampleRate, step, blockSize);
+        this.block = new Float64Array(blockSize);
+        this.blockRight = new Float64Array(blockSize);
         const { left, right } = this;
         this.lines = [
             ...this.diffuser.map((stage) => stage.line),
@@ -494,8 +600,6 @@ export class DefaultGSReverb implements GSReverbProcessor {
         );
         this.dattorro = new DattorroReverb(sampleRate);
         this.reset();
-        // For consistency across effects
-        void maxBufferSize;
     }
 
     private _level = LEVEL_UNITY;
@@ -565,8 +669,9 @@ export class DefaultGSReverb implements GSReverbProcessor {
     public set time(value: number) {
         this._time = value;
         value = Math.max(0, Math.min(value, 127));
-        this.timeGain =
+        const timeGain =
             (FEEDBACK_LIMIT * Math.min(value, TIME_AT_LIMIT)) / TIME_AT_LIMIT;
+        this.left.feedback = this.right.feedback = timeGain * DAMPING_GAIN;
         this.dattorro.decay = 1.2 * (0.05 + (0.65 * value) / 127);
         this.delaySamples = toHostSamples(
             DELAY_BASE + DELAY_STEP * value,
@@ -635,6 +740,21 @@ export class DefaultGSReverb implements GSReverbProcessor {
             );
             return;
         }
+        const blockSize = this.block.length;
+        if (sampleCount > blockSize) {
+            // Longer than the lines leave room for: a part at a time
+            for (let done = 0; done < sampleCount; done += blockSize) {
+                const count = Math.min(blockSize, sampleCount - done);
+                this.process(
+                    input.subarray(done, done + count),
+                    outputLeft,
+                    outputRight,
+                    startIndex + done,
+                    count
+                );
+            }
+            return;
+        }
         if (this.delayCharacter) {
             this.processDelay(
                 input,
@@ -645,38 +765,20 @@ export class DefaultGSReverb implements GSReverbProcessor {
             );
             return;
         }
-        const {
-            diffuser,
-            left,
-            right,
-            taps,
-            tapDelays,
-            preDelayLine,
-            preDelaySamples,
-            inputGain,
-            outputGain
-        } = this;
-        const feedback = this.timeGain * DAMPING_GAIN;
-        for (let i = 0; i < sampleCount; i++) {
-            preDelayLine.write(inputGain * this.input.process(input[i]));
-            let x = preDelayLine.read(preDelaySamples);
-            for (let stage = 0; stage < 4; stage++) {
-                x = diffuser[stage].process(x);
-            }
-
-            left.process(x, feedback);
-            right.process(x, feedback);
-
-            let outLeft = 0;
-            let outRight = 0;
-            for (let tap = 0; tap < 4; tap++) {
-                outLeft += taps[tap].read(tapDelays[tap]);
-                outRight += taps[tap + 4].read(tapDelays[tap + 4]);
-            }
-            const o = startIndex + i;
-            outputLeft[o] += outLeft * outputGain;
-            outputRight[o] += outRight * outputGain;
+        /*
+         * A block at a time, each part in one call: a double passed to a call V8 does not inline costs it
+         * an allocation, so calls per sample made ~1.5 MB of garbage a second.
+         */
+        const { block, preDelayLine, inputGain } = this;
+        this.input.processBlock(input, block, sampleCount);
+        for (let i = 0; i < sampleCount; i++) block[i] = inputGain * block[i];
+        preDelayLine.delayBlock(block, this.preDelaySamples, sampleCount);
+        for (let stage = 0; stage < 4; stage++) {
+            this.diffuser[stage].processBlock(block, sampleCount);
         }
+        this.left.processBlock(block, sampleCount);
+        this.right.processBlock(block, sampleCount);
+        this.addTaps(outputLeft, outputRight, startIndex, sampleCount);
     }
 
     public reset() {
@@ -720,6 +822,39 @@ export class DefaultGSReverb implements GSReverbProcessor {
     }
 
     /**
+     * Adds the output taps, read back over the block just written (the lines are long enough for that).
+     */
+    private addTaps(
+        outputLeft: Float32Array,
+        outputRight: Float32Array,
+        startIndex: number,
+        sampleCount: number
+    ) {
+        const { taps, tapDelays, outputGain } = this;
+        // The block is done with, so it sums the left taps
+        const sumLeft = this.block;
+        const sumRight = this.blockRight;
+        sumLeft.fill(0, 0, sampleCount);
+        sumRight.fill(0, 0, sampleCount);
+        // Tap by tap, each sample still summing them in order
+        for (let tap = 0; tap < 8; tap++) {
+            const sum = tap < 4 ? sumLeft : sumRight;
+            const { buffer, mask } = taps[tap];
+            // Where this tap read after the block's first sample
+            const first =
+                taps[tap].written - (sampleCount - 1) - tapDelays[tap];
+            for (let i = 0; i < sampleCount; i++) {
+                sum[i] += buffer[(first + i) & mask];
+            }
+        }
+        for (let i = 0; i < sampleCount; i++) {
+            const o = startIndex + i;
+            outputLeft[o] += sumLeft[i] * outputGain;
+            outputRight[o] += sumRight[i] * outputGain;
+        }
+    }
+
+    /**
      * The delay characters: one delay line that feeds back.
      * The panning delay takes its left output from the middle of the line, so the repeats alternate.
      */
@@ -731,26 +866,28 @@ export class DefaultGSReverb implements GSReverbProcessor {
         sampleCount: number
     ) {
         const {
+            block,
             delayLine,
-            preDelayLine,
             delaySamples,
             delayHalfSamples,
             delayFeedbackGain,
-            preDelaySamples,
             outputGain,
             panning
         } = this;
+        this.input.processBlock(input, block, sampleCount);
+        this.preDelayLine.delayBlock(block, this.preDelaySamples, sampleCount);
+        const { buffer, mask } = delayLine;
+        let written = delayLine.written;
         for (let i = 0; i < sampleCount; i++) {
-            preDelayLine.write(this.input.process(input[i]));
-            const echo = delayLine.read(delaySamples - 1);
-            delayLine.write(
-                preDelayLine.read(preDelaySamples) + delayFeedbackGain * echo
-            );
+            const echo = buffer[(written - (delaySamples - 1)) & mask];
+            written = (written + 1) & WRITTEN_MASK;
+            buffer[written & mask] = block[i] + delayFeedbackGain * echo;
             const o = startIndex + i;
             outputLeft[o] +=
                 outputGain *
-                (panning ? delayLine.read(delayHalfSamples) : echo);
+                (panning ? buffer[(written - delayHalfSamples) & mask] : echo);
             outputRight[o] += outputGain * echo;
         }
+        delayLine.written = written;
     }
 }

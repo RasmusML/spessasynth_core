@@ -86,6 +86,7 @@ import { DefaultXGChorus } from "./audio_engine/effects/xg/implementation/chorus
 import { DefaultXGVariation } from "./audio_engine/effects/xg/implementation/variation";
 import { DefaultXGInsertion } from "./audio_engine/effects/xg/implementation/insertion";
 import { DecodedSampleCache } from "./audio_engine/decoded_sample_cache";
+import { EffectGate } from "./audio_engine/effects/effect_gate";
 
 /**
  * Gain smoothing for rapid volume changes. Must be run EVERY SAMPLE
@@ -511,6 +512,13 @@ export class SpessaSynthProcessor {
      */
     protected readonly gsReverbProcessor: GSReverbProcessor;
     /**
+     * Skip the GS system effects and the equalizer while they have nothing to do.
+     */
+    private readonly gsReverbGate: EffectGate;
+    private readonly gsChorusGate: EffectGate;
+    private readonly gsDelayGate: EffectGate;
+    private readonly gsEqualizerGate: EffectGate;
+    /**
      * The synthesizer's GS chorus processor.
      *
      * Used when {@link GlobalMIDIParameter.system} is `gm` `gm2` or `gs`.
@@ -653,6 +661,37 @@ export class SpessaSynthProcessor {
             options.gsDelayProcessor ?? new DefaultGSDelay(sampleRate, bufSize);
         this.gsEqualizerProcessor =
             options.gsEqualizerProcessor ?? new DefaultGSEqualizer(sampleRate);
+        // An effect given in the options is never skipped: the gate can't know how long it goes quiet
+        this.gsReverbGate = new EffectGate(
+            sampleRate,
+            2,
+            bufSize,
+            options.gsReverbProcessor
+                ? Infinity
+                : DefaultGSReverb.longestSilence
+        );
+        this.gsChorusGate = new EffectGate(
+            sampleRate,
+            4,
+            bufSize,
+            options.gsChorusProcessor
+                ? Infinity
+                : DefaultGSChorus.longestSilence
+        );
+        this.gsDelayGate = new EffectGate(
+            sampleRate,
+            3,
+            bufSize,
+            options.gsDelayProcessor ? Infinity : DefaultGSDelay.longestSilence
+        );
+        this.gsEqualizerGate = new EffectGate(
+            sampleRate,
+            2,
+            bufSize,
+            options.gsEqualizerProcessor
+                ? Infinity
+                : DefaultGSEqualizer.longestSilence
+        );
         this.gsInsertionBlock =
             options.gsInsertionBlock ??
             new DefaultGSInsertion(sampleRate, bufSize);
@@ -1768,47 +1807,114 @@ export class SpessaSynthProcessor {
                     );
                 }
 
+                // Each effect runs only while it has an input or a tail (see EffectGate)
+
                 // Then the equalizer, the system effects do not pass through it
                 if (eq) {
-                    this.gsEqualizerProcessor.process(
-                        this.equalizerInputL,
-                        this.equalizerInputR,
-                        left,
-                        right,
-                        startIndex,
-                        sampleCount
-                    );
+                    const { equalizerInputL, equalizerInputR } = this;
+                    const gate = this.gsEqualizerGate;
+                    if (
+                        gate.begin(
+                            equalizerInputL,
+                            equalizerInputR,
+                            sampleCount,
+                            startIndex,
+                            left,
+                            right,
+                            left,
+                            left,
+                            true
+                        )
+                    ) {
+                        this.gsEqualizerProcessor.process(
+                            equalizerInputL,
+                            equalizerInputR,
+                            gate.out0,
+                            gate.out1,
+                            gate.startIndex,
+                            sampleCount
+                        );
+                        gate.end(sampleCount);
+                    }
                 }
 
                 // Chorus first, it feeds to reverb and delay
-                this.gsChorusProcessor.process(
-                    gsChorusInput,
-                    left,
-                    right,
-                    gsReverbInput,
-                    gsDelayInput,
-                    startIndex,
-                    sampleCount
-                );
-                if (this.gsDelayActive) {
-                    // Process delay
-                    this.gsDelayProcessor.process(
-                        gsDelayInput,
+                const chorusGate = this.gsChorusGate;
+                if (
+                    chorusGate.begin(
+                        gsChorusInput,
+                        gsChorusInput,
+                        sampleCount,
+                        startIndex,
                         left,
                         right,
                         gsReverbInput,
-                        startIndex,
+                        gsDelayInput,
+                        this.gsChorusProcessor.level > 0
+                    )
+                ) {
+                    this.gsChorusProcessor.process(
+                        gsChorusInput,
+                        chorusGate.out0,
+                        chorusGate.out1,
+                        chorusGate.out2,
+                        chorusGate.out3,
+                        chorusGate.startIndex,
                         sampleCount
                     );
+                    chorusGate.end(sampleCount);
+                }
+                if (this.gsDelayActive) {
+                    // Process delay
+                    const gate = this.gsDelayGate;
+                    if (
+                        gate.begin(
+                            gsDelayInput,
+                            gsDelayInput,
+                            sampleCount,
+                            startIndex,
+                            left,
+                            right,
+                            gsReverbInput,
+                            left,
+                            this.isDelayAudible()
+                        )
+                    ) {
+                        this.gsDelayProcessor.process(
+                            gsDelayInput,
+                            gate.out0,
+                            gate.out1,
+                            gate.out2,
+                            gate.startIndex,
+                            sampleCount
+                        );
+                        gate.end(sampleCount);
+                    }
                 }
                 // Finally process the reverb processor (it goes directly into the output buffer)
-                this.gsReverbProcessor.process(
-                    gsReverbInput,
-                    left,
-                    right,
-                    startIndex,
-                    sampleCount
-                );
+                const reverbGate = this.gsReverbGate;
+                if (
+                    reverbGate.begin(
+                        gsReverbInput,
+                        gsReverbInput,
+                        sampleCount,
+                        startIndex,
+                        left,
+                        right,
+                        left,
+                        left,
+                        this.gsReverbProcessor.level > 0
+                    )
+                ) {
+                    this.gsReverbProcessor.process(
+                        gsReverbInput,
+                        reverbGate.out0,
+                        reverbGate.out1,
+                        reverbGate.startIndex,
+                        sampleCount
+                    );
+                    reverbGate.end(sampleCount);
+                }
             }
         }
 
@@ -1930,6 +2036,18 @@ export class SpessaSynthProcessor {
      * @internal
      * Checks if we can disable insertion and delay effects.
      */
+    /**
+     * Whether the GS delay has an output: its level and at least one of its taps above 0.
+     * @internal
+     */
+    private isDelayAudible() {
+        const delay = this.gsDelayProcessor;
+        return (
+            delay.level > 0 &&
+            delay.levelCenter + delay.levelLeft + delay.levelRight > 0
+        );
+    }
+
     public updateActiveGSEffects() {
         // Locked effects are always active.
         // Otherwise, a fresh synthesizer would keep them disabled for the entire offline render.

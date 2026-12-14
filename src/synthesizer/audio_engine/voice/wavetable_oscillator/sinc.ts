@@ -144,12 +144,8 @@ export class SincOscillator extends WavetableOscillator {
         );
     }
 
-    public process(
-        sampleCount: number,
-        tuningRatio: number,
-        outputBuffer: Float64Array
-    ): boolean {
-        const step = tuningRatio * this.playbackStep;
+    public process(sampleCount: number, outputBuffer: Float64Array): boolean {
+        const step = this.tuningRatio * this.playbackStep;
         const sampleData = this.sampleData!;
         const scratch = this.scratch;
         const { loopStart, loopEnd, loopLength, end, isLooping, turn } = this;

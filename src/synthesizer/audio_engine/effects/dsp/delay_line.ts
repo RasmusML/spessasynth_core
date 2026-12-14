@@ -64,7 +64,10 @@ export class DelayLine {
      * `written` at the last `clear`.
      */
     private cleared = 0;
-    private readonly mask;
+    /**
+     * The buffer length minus one, for wrapping an index into the buffer.
+     */
+    public readonly mask;
 
     /**
      * @param maxDelay The longest delay that will be read, in samples.
@@ -90,6 +93,28 @@ export class DelayLine {
      */
     public get empty() {
         return this.written === this.cleared;
+    }
+
+    /**
+     * Writes a block and reads it back delayed, in place: `write` then `read` on each sample, in one call.
+     * @param buffer The samples in, the delayed samples out.
+     * @param delay The delay in samples, as `read` takes it.
+     * @param sampleCount The amount of samples.
+     */
+    public delayBlock(
+        buffer: Float64Array,
+        delay: number,
+        sampleCount: number
+    ) {
+        const { mask } = this;
+        const line = this.buffer;
+        let written = this.written;
+        for (let i = 0; i < sampleCount; i++) {
+            written = (written + 1) & WRITTEN_MASK;
+            line[written & mask] = buffer[i];
+            buffer[i] = line[(written - delay) & mask];
+        }
+        this.written = written;
     }
 
     public write(x: number) {

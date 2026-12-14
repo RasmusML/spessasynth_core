@@ -41,6 +41,12 @@ export class VolumeEnvelope {
      */
     public startsAtPeak = false;
     /**
+     * The gain to apply, set before each `process` call.
+     * A field and not an argument: V8 allocates a heap number for a double passed to a call it does not inline,
+     * which is every block of every voice.
+     */
+    public gainTarget = 0;
+    /**
      * The current attenuation of the envelope in cB.
      */
     public attenuationCb: number = CB_SILENCE;
@@ -331,11 +337,12 @@ export class VolumeEnvelope {
     /**
      * Calculates the gain value for the last sample in the block and writes it to `outputGain`.
      * Essentially we use approach of 96 dB (CB_SILENCE) is silence, 0dB is peak.
+     * Applies `gainTarget`.
      * @param sampleCount the amount of samples in the block to advance the envelope by.
-     * @param gainTarget the gain to apply.
      * @returns if the voice is still active (false once the envelope has finished).
      */
-    public process(sampleCount: number, gainTarget: number): boolean {
+    public process(sampleCount: number): boolean {
+        const gainTarget = this.gainTarget;
         const {
             releaseStartTimeSamples,
             releaseStartCb,

@@ -57,12 +57,13 @@ export function allpassCoefficient(oneMinusA: number, scale: number) {
  * @internal
  */
 export class FirstOrderFilter {
+    // The coefficients and the state are public for loops that run the filter inline
+    public b0 = 1;
+    public b1 = 0;
+    public a1 = 0;
+    public x1 = 0;
+    public y1 = 0;
     private readonly sampleRate;
-    private b0 = 1;
-    private b1 = 0;
-    private a1 = 0;
-    private x1 = 0;
-    private y1 = 0;
 
     public constructor(sampleRate: number) {
         this.sampleRate = sampleRate;
@@ -220,6 +221,27 @@ export class FirstOrderFilter {
         this.x1 = x;
         this.y1 = y;
         return y;
+    }
+
+    /**
+     * Filters a block in place: the same as `process` on each sample, in one call.
+     * @param buffer The samples.
+     * @param sampleCount The amount of samples to filter.
+     */
+    public processBlock(buffer: Float64Array, sampleCount: number) {
+        const { b0, b1, a1 } = this;
+        let x1 = this.x1;
+        let y1 = this.y1;
+        for (let i = 0; i < sampleCount; i++) {
+            const x = buffer[i];
+            let y = b0 * x + b1 * x1 + a1 * y1;
+            if (Math.abs(y) < FLUSH) y = 0;
+            x1 = x;
+            y1 = y;
+            buffer[i] = y;
+        }
+        this.x1 = x1;
+        this.y1 = y1;
     }
 
     public clear() {

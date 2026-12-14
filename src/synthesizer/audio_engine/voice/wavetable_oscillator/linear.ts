@@ -1,12 +1,8 @@
 import { WavetableOscillator } from "./wavetable_oscillator";
 
 export class LinearOscillator extends WavetableOscillator {
-    public process(
-        sampleCount: number,
-        tuningRatio: number,
-        outputBuffer: Float64Array
-    ): boolean {
-        const step = tuningRatio * this.playbackStep;
+    public process(sampleCount: number, outputBuffer: Float64Array): boolean {
+        const step = this.tuningRatio * this.playbackStep;
         const data = this.sampleData!;
         const { loopEnd, loopLength, end, turn } = this;
         let cursor = this.cursor;
