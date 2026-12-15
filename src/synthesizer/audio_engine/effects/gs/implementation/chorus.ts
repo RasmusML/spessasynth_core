@@ -42,6 +42,7 @@ export class DefaultGSChorus implements GSChorusProcessor {
     /**
      * The longest its output can stay silent with an echo still inside it, in seconds
      * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     * @internal
      */
     public static readonly longestSilence =
         (127 * DELAY_STEP + 128 * DEPTH_STEP) / HARDWARE_RATE;
@@ -55,7 +56,7 @@ export class DefaultGSChorus implements GSChorusProcessor {
     /**
      * The filtered input of a block, so the input stage runs a block per call.
      */
-    private readonly block: Float64Array;
+    private readonly block;
     private readonly lfo;
     private readonly delayLine;
     private gain = 1;

@@ -514,10 +514,10 @@ export class SpessaSynthProcessor {
     /**
      * Skip the GS system effects and the equalizer while they have nothing to do.
      */
-    private readonly gsReverbGate: EffectGate;
-    private readonly gsChorusGate: EffectGate;
-    private readonly gsDelayGate: EffectGate;
-    private readonly gsEqualizerGate: EffectGate;
+    private readonly gsReverbGate;
+    private readonly gsChorusGate;
+    private readonly gsDelayGate;
+    private readonly gsEqualizerGate;
     /**
      * The synthesizer's GS chorus processor.
      *
@@ -1113,12 +1113,15 @@ export class SpessaSynthProcessor {
 
         const time = options.time;
         if (time > this.currentTime) {
-            this.eventQueue.push({
-                message: raw,
-                channelOffset,
-                time
-            });
-            this.eventQueue.sort((e1, e2) => e1.time - e2.time);
+            // Inserted in time order, after events at the same time, without allocating (a sort would, every call)
+            // A new event is usually the latest, so the loop rarely runs
+            const queue = this.eventQueue;
+            const event = { message: raw, channelOffset, time };
+            let i = queue.length;
+            for (; i > 0 && queue[i - 1].time > time; i--) {
+                queue[i] = queue[i - 1];
+            }
+            queue[i] = event;
         } else {
             this.processMessageInternal(raw, channelOffset);
         }

@@ -76,6 +76,7 @@ export class DefaultGSDelay implements GSDelayProcessor {
     /**
      * The longest its output can stay silent with an echo still inside it, in seconds
      * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+     * @internal
      */
     public static readonly longestSilence = MAX_DELAY_MS / 1000;
 
@@ -84,7 +85,7 @@ export class DefaultGSDelay implements GSDelayProcessor {
     /**
      * The filtered input of a block, so the input stage runs a block per call.
      */
-    private readonly block: Float64Array;
+    private readonly block;
     private readonly delayLine;
     private gain = 1;
     private reverbGain = 0;
