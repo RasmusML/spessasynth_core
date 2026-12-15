@@ -8696,12 +8696,6 @@ export declare class SpessaSynthSequencer {
  * @group Synthesizer.GS Effects
  */
 export declare class DefaultGSReverb implements GSReverbProcessor {
-  /**
-   * The longest its output can stay silent with an echo still inside it, in seconds
-   * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
-   * The pre delay and the delay characters' line: the tanks' paths are shorter.
-   */
-  static readonly longestSilence: number;
   private readonly sampleRate;
   /**
    * One 32 kHz sample in host samples.
@@ -8802,11 +8796,6 @@ export declare class DefaultGSReverb implements GSReverbProcessor {
  */
 export declare class DefaultGSChorus implements GSChorusProcessor {
   /**
-   * The longest its output can stay silent with an echo still inside it, in seconds
-   * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
-   */
-  static readonly longestSilence: number;
-  /**
    * One 32 kHz sample in host samples.
    * @private
    */
@@ -8883,11 +8872,6 @@ export declare class DefaultGSChorus implements GSChorusProcessor {
  * @group Synthesizer.GS Effects
  */
 export declare class DefaultGSDelay implements GSDelayProcessor {
-  /**
-   * The longest its output can stay silent with an echo still inside it, in seconds
-   * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
-   */
-  static readonly longestSilence: number;
   private readonly sampleRate;
   private readonly input;
   /**
@@ -8969,11 +8953,6 @@ export declare class DefaultGSDelay implements GSDelayProcessor {
  * @group Synthesizer.GS Effects
  */
 export declare class DefaultGSEqualizer implements GSEqualizerProcessor {
-  /**
-   * The longest its output can stay silent with sound still inside it (no delays, so 0), in seconds
-   * (the synthesizer skips it once its output has been silent for longer, see EffectGate).
-   */
-  static readonly longestSilence = 0;
   private readonly sampleRate;
   private lowB0;
   private lowB1;

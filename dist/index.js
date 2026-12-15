@@ -30854,6 +30854,7 @@ var DefaultGSReverb = class {
 	* The longest its output can stay silent with an echo still inside it, in seconds
 	* (the synthesizer skips it once its output has been silent for longer, see EffectGate).
 	* The pre delay and the delay characters' line: the tanks' paths are shorter.
+	* @internal
 	*/
 	static longestSilence = .5719062500000001;
 	sampleRate;
@@ -31141,6 +31142,7 @@ var DefaultGSChorus = class {
 	/**
 	* The longest its output can stay silent with an echo still inside it, in seconds
 	* (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+	* @internal
 	*/
 	static longestSilence = 1402 / HARDWARE_RATE;
 	/**
@@ -31407,6 +31409,7 @@ var DefaultGSDelay = class {
 	/**
 	* The longest its output can stay silent with an echo still inside it, in seconds
 	* (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+	* @internal
 	*/
 	static longestSilence = MAX_DELAY_MS / 1e3;
 	sampleRate;
@@ -31624,6 +31627,7 @@ var DefaultGSEqualizer = class {
 	/**
 	* The longest its output can stay silent with sound still inside it (no delays, so 0), in seconds
 	* (the synthesizer skips it once its output has been silent for longer, see EffectGate).
+	* @internal
 	*/
 	static longestSilence = 0;
 	sampleRate;
@@ -58149,6 +58153,7 @@ const SILENT_LEVEL = 2 ** -20;
 *     gate.end(sampleCount);
 * }
 * ```
+* @internal
 */
 var EffectGate = class EffectGate {
 	out0;
@@ -58182,6 +58187,11 @@ var EffectGate = class EffectGate {
 	target3;
 	targetStart = 0;
 	/**
+	* The tail's peak so far this block. A field, not a return value: V8 boxes a returned double
+	* when it does not inline the call, an allocation per call.
+	*/
+	peak = 0;
+	/**
 	* @param sampleRate The sample rate, in Hertz.
 	* @param outputs How many buffers the effect adds into, two to four: the left and right outputs
 	* (written from the start index on), then other effects' inputs (written from 0).
@@ -58201,17 +58211,17 @@ var EffectGate = class EffectGate {
 		return true;
 	}
 	/**
-	* Adds a tail to an output and clears it.
-	* @returns The larger of peak and the tail's peak.
+	* Adds a tail to an output, clears it and takes its peak.
 	*/
-	static add(tail, output, start, sampleCount, peak) {
+	addTail(tail, output, start, sampleCount) {
+		let peak = this.peak;
 		for (let i = 0; i < sampleCount; i++) {
 			const sample = tail[i];
 			tail[i] = 0;
 			output[start + i] += sample;
 			peak = Math.max(peak, Math.abs(sample));
 		}
-		return peak;
+		this.peak = peak;
 	}
 	/**
 	* Whether the effect runs this block. If so, give it `out0` to `out3` and `startIndex`, then call `end`.
@@ -58260,11 +58270,12 @@ var EffectGate = class EffectGate {
 		if (!this.inTail) return;
 		const scratch = this.scratch;
 		const start = this.targetStart;
-		let peak = EffectGate.add(scratch[0], this.target0, start, sampleCount, 0);
-		peak = EffectGate.add(scratch[1], this.target1, start, sampleCount, peak);
-		if (scratch.length > 2) peak = EffectGate.add(scratch[2], this.target2, 0, sampleCount, peak);
-		if (scratch.length > 3) peak = EffectGate.add(scratch[3], this.target3, 0, sampleCount, peak);
-		if (peak >= SILENT_LEVEL) {
+		this.peak = 0;
+		this.addTail(scratch[0], this.target0, start, sampleCount);
+		this.addTail(scratch[1], this.target1, start, sampleCount);
+		if (scratch.length > 2) this.addTail(scratch[2], this.target2, 0, sampleCount);
+		if (scratch.length > 3) this.addTail(scratch[3], this.target3, 0, sampleCount);
+		if (this.peak >= SILENT_LEVEL) {
 			this.quietSamples = 0;
 			return;
 		}
@@ -59069,12 +59080,15 @@ var SpessaSynthProcessor = class {
 		const raw = message instanceof MIDIMessage ? [message.statusByte, ...message.data] : message;
 		const time = options.time;
 		if (time > this.currentTime) {
-			this.eventQueue.push({
+			const queue = this.eventQueue;
+			const event = {
 				message: raw,
 				channelOffset,
 				time
-			});
-			this.eventQueue.sort((e1, e2) => e1.time - e2.time);
+			};
+			let i = queue.length;
+			for (; i > 0 && queue[i - 1].time > time; i--) queue[i] = queue[i - 1];
+			queue[i] = event;
 		} else this.processMessageInternal(raw, channelOffset);
 	}
 	/**
